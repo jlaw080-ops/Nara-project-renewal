@@ -24,6 +24,10 @@ class FakeMessenger:
         return len(self.sent)
 
     def wait_reply(self, timeout_s):
+        if self.stale:  # 지우지 않은 지난 답은 큐 앞에 있다
+            item = self.stale.pop(0)
+            self.events.append(("reply", item.text))
+            return item
         assert self.replies, "시험이 준비한 답보다 더 많이 기다렸다"
         item = self.replies.pop(0)
         self.events.append(("reply", item))
