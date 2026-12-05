@@ -1,6 +1,10 @@
 """신재생에너지센터 사이트 조작 — 로그인 응답 판별과 확장 상태 읽기, Playwright 어댑터."""
 
+import contextlib
 import re
+import threading
+import time
+from pathlib import Path
 from typing import Literal
 
 from nara.nr_round import CrawlReport
@@ -38,3 +42,137 @@ def parse_crawl_state(state: dict | None) -> CrawlReport:
         assist=bool(state.get("assist")),
         finished=not state.get("running") and bool(state.get("endedAt")),
     )
+
+
+LOGIN_URL = "https://nr.energy.or.kr/C0/CST_C0/login.do"
+LIST_MARKER = "설치의무화 신청서 조회"  # 로그인한 화면에만 있는 메뉴 글자
+REQUEST_WAIT_S = 8
+LOGIN_WAIT_MS = 10_000
+POLL_MS = 5_000
+PANEL_START = "#nrcrawl-panel [data-act=start]"
+PANEL_STOP = "#nrcrawl-panel [data-act=stop]"
+
+
+class PlaywrightSite:
+    """전용 Chromium에 확장을 불러 로그인하고, 확장의 [크롤링 시작]을 눌러 수집시킨다.
+
+    Playwright 동기 API는 만든 스레드에서만 쓸 수 있다 — 회차 스레드 안에서 열고 닫는다.
+    스파이크(2026-12-05)에서 확인한 것: 로그인하면 신청서 목록이 바로 보이고, 팝업은 자동으로
+    열리며, 확장 상태는 서비스 워커의 chrome.storage.local('crawlState')로 읽는다.
+    """
+
+    def __init__(self, extension_dir: Path, profile_dir: Path, nara_url: str, nara_token: str):
+        self._extension_dir, self._profile_dir = Path(extension_dir), Path(profile_dir)
+        self._nara_url, self._nara_token = nara_url, nara_token
+        self._dialogs: list[str] = []
+        self._popups: list = []
+
+    def __enter__(self) -> PlaywrightSite:
+        from playwright.sync_api import sync_playwright
+
+        self._pw = sync_playwright().start()
+        try:
+            ext = str(self._extension_dir.resolve())
+            self._ctx = self._pw.chromium.launch_persistent_context(
+                str(self._profile_dir.resolve()),
+                headless=False,
+                args=[f"--disable-extensions-except={ext}", f"--load-extension={ext}"],
+            )
+            self._sw = (
+                self._ctx.service_workers[0]
+                if self._ctx.service_workers
+                else self._ctx.wait_for_event("serviceworker", timeout=15_000)
+            )
+            self._sw.evaluate(
+                "async ([url, token]) => {"
+                " await chrome.storage.sync.set({naraUrl: url});"
+                " await chrome.storage.local.set({naraToken: token}); }",
+                [self._nara_url, self._nara_token],
+            )
+            self._page = self._ctx.pages[0] if self._ctx.pages else self._ctx.new_page()
+            self._page.on("dialog", self._on_dialog)
+            self._ctx.on("page", self._on_page)
+        except Exception:
+            self.__exit__(None, None, None)
+            raise
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        with contextlib.suppress(Exception):
+            self._ctx.close()
+        with contextlib.suppress(Exception):
+            self._pw.stop()
+
+    def _on_dialog(self, dialog) -> None:
+        self._dialogs.append(dialog.message)
+        with contextlib.suppress(Exception):
+            dialog.accept()
+
+    def _on_page(self, page) -> None:
+        page.on("dialog", self._on_dialog)
+        self._popups.append(page)
+
+    def request_code(self, bizno: str, phone: str) -> tuple[CodeOutcome, str]:
+        self._dialogs.clear()
+        self._popups.clear()
+        page = self._page
+        page.goto(LOGIN_URL)
+        page.locator("#user_bus_num").press_sequentially(re.sub(r"\D", "", bizno))
+        page.locator("#user_phone_num").press_sequentially(re.sub(r"\D", "", phone))
+        page.click("input.btn_cerdit")
+        waited = 0
+        while not self._dialogs and waited < REQUEST_WAIT_S * 1000:
+            page.wait_for_timeout(200)
+            waited += 200
+        page.wait_for_timeout(1000)  # 가입 안 된 기관이면 알림 뒤에 회원가입 창이 열린다
+        opened = bool(self._popups)
+        for popup in self._popups:
+            with contextlib.suppress(Exception):
+                popup.close()
+        return classify_request_outcome(list(self._dialogs), opened)
+
+    def submit_code(self, code: str) -> bool:
+        page = self._page
+        page.locator("#user_identity_num").fill(code)
+        page.click("#login_btn")
+        try:
+            page.get_by_text(LIST_MARKER).first.wait_for(timeout=LOGIN_WAIT_MS)
+        except Exception:
+            return False
+        return True
+
+    def _crawl_state(self) -> dict | None:
+        return self._sw.evaluate(
+            "async () => (await chrome.storage.local.get('crawlState')).crawlState ?? null"
+        )
+
+    def crawl(self, timeout_s: float, stop: threading.Event) -> CrawlReport:
+        page = self._page
+        # 앞 기관의 '끝남' 기록이 이번 수집으로 읽히지 않게 지운다
+        self._sw.evaluate("() => chrome.storage.local.remove('crawlState')")
+        page.locator(PANEL_START).click(timeout=20_000)
+        deadline = time.monotonic() + timeout_s
+        report = parse_crawl_state(None)
+        while time.monotonic() < deadline:
+            page.wait_for_timeout(POLL_MS)
+            report = parse_crawl_state(self._crawl_state())
+            if stop.is_set() or report.assist:
+                with contextlib.suppress(Exception):
+                    page.locator(PANEL_STOP).click(timeout=3_000)
+                return report
+            if report.finished:
+                return report
+        with contextlib.suppress(Exception):
+            page.locator(PANEL_STOP).click(timeout=3_000)
+        return report
+
+    def logout(self) -> None:
+        """로그아웃을 누르고 쿠키를 지운다 — 다음 기관에 세션이 남지 않게."""
+        with contextlib.suppress(Exception):
+            self._page.get_by_text("로그아웃").first.click(timeout=3_000)
+            self._page.wait_for_timeout(1_000)
+        for popup in list(self._popups):
+            with contextlib.suppress(Exception):
+                popup.close()
+        with contextlib.suppress(Exception):
+            self._ctx.clear_cookies()
