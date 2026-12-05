@@ -33,7 +33,12 @@ def test_classify_masks_phone_digits_in_message():
 
 
 def test_parse_crawl_state_finished():
-    state = {"running": False, "endedAt": "2026-12-07T10:00:00Z", "stats": {"nara": 7, "error": 1}}
+    state = {
+        "running": False,
+        "endedAt": "2026-12-07T10:00:00Z",
+        "lastMessage": "모든 페이지를 처리했습니다.",
+        "stats": {"nara": 7, "error": 1},
+    }
     assert parse_crawl_state(state) == CrawlReport(sent=7, errors=1, assist=False, finished=True)
 
 
@@ -49,3 +54,16 @@ def test_parse_crawl_state_assist_mode_flagged():
 
 def test_parse_crawl_state_none_is_unfinished():
     assert parse_crawl_state(None) == CrawlReport(sent=0, errors=0, assist=False, finished=False)
+
+
+def test_parse_crawl_state_stopped_on_failure_reports_problem():
+    state = {
+        "running": False,
+        "endedAt": "2026-12-05T05:01:40Z",
+        "lastMessage": "나라 앱 전송 실패: Failed to fetch — 설정 5번에서 연결 테스트를 해 보세요.",
+        "lastError": "나라 앱 전송 실패: Failed to fetch",
+        "stats": {"collected": 1, "error": 1},
+    }
+    report = parse_crawl_state(state)
+    assert report.finished is False
+    assert report.problem == "나라 앱 전송 실패: Failed to fetch"

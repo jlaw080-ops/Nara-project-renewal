@@ -14,6 +14,7 @@ log = logging.getLogger("nara.nr_site")
 
 CodeOutcome = Literal["sent", "not_member", "error"]
 _SENT_WORD = "전송되었습니다"
+_DONE_MESSAGE = "모든 페이지를 처리했습니다"
 # 휴대폰·사업자번호처럼 숫자가 긴 덩어리는 알림에 싣지 않는다
 _LONG_DIGITS = re.compile(r"\d[\d-]{5,}\d")
 
@@ -39,11 +40,18 @@ def parse_crawl_state(state: dict | None) -> CrawlReport:
     if not state:
         return CrawlReport(sent=0, errors=0, assist=False, finished=False)
     stats = state.get("stats") or {}
+    ended = not state.get("running") and bool(state.get("endedAt"))
+    # 확장은 끝까지 돌면 이 문구를 남기고, 오류로 멈추면 다른 문구와 lastError를 남긴다
+    completed = ended and str(state.get("lastMessage", "")).startswith(_DONE_MESSAGE)
+    problem = None
+    if ended and not completed:
+        problem = state.get("lastError") or state.get("lastMessage") or "알 수 없는 이유로 멈춤"
     return CrawlReport(
         sent=int(stats.get("nara", 0)),
         errors=int(stats.get("error", 0)),
         assist=bool(state.get("assist")),
-        finished=not state.get("running") and bool(state.get("endedAt")),
+        finished=completed,
+        problem=problem,
     )
 
 
@@ -107,6 +115,16 @@ class PlaywrightSite:
             self._ctx.close()
         with contextlib.suppress(Exception):
             self._pw.stop()
+
+    def open_settings(self) -> None:
+        """처음 한 번: 확장 설정 페이지를 열고, 사용자가 창을 닫을 때까지 기다린다.
+
+        확장이 나라 앱 주소에 접근하려면 크롬의 권한 허용이 필요한데, 허용 창은 사람이 눌러야 뜬다.
+        """
+        extension_id = self._sw.url.split("/")[2]
+        page = self._ctx.new_page()
+        page.goto(f"chrome-extension://{extension_id}/options.html")
+        page.wait_for_event("close", timeout=0)
 
     def _on_dialog(self, dialog) -> None:
         self._dialogs.append(dialog.message)

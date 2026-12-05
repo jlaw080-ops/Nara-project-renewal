@@ -33,6 +33,7 @@ class CrawlReport:
     errors: int
     assist: bool  # 확장이 직접 클릭 모드로 바뀜 — 자동 실행으로는 진행할 수 없다
     finished: bool
+    problem: str | None = None  # 확장이 오류로 멈춘 이유 (예: 나라 앱 전송 실패)
 
 
 class Messenger(Protocol):
@@ -211,6 +212,19 @@ def _one_org(conn, attempt, org, phone, messenger, site, now, stop, summary) -> 
         )
         summary.failed += 1
         messenger.send(f"{org.name}: 팝업이 자동으로 열리지 않아 회차를 멈춥니다.")
+        return False
+    if report.problem:
+        finish_attempt(
+            conn,
+            attempt,
+            "error",
+            now=now(),
+            sent=report.sent,
+            errors=report.errors,
+            message=report.problem,
+        )
+        summary.failed += 1
+        messenger.send(f"{org.name}: 수집이 멈췄습니다 — {report.problem}. 회차를 멈춥니다.")
         return False
     if stop.is_set():
         finish_attempt(

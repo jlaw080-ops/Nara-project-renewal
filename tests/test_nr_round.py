@@ -238,3 +238,14 @@ def test_stale_replies_are_dropped_before_the_start_question(conn, orgs):
     stale = [Reply("시작", 21)]
     summary, _, site, _ = run(conn, orgs, ["건너뛰기"], confirm=True, stale=stale)
     assert site.requested == [] and summary.stopped is True
+
+
+def test_crawl_problem_records_error_with_reason_and_ends_round(conn, orgs):
+    report = CrawlReport(
+        sent=0, errors=1, assist=False, finished=False, problem="나라 앱 전송 실패"
+    )
+    summary, messenger, site, _ = run(conn, orgs, ["123456"], site_kw={"crawl": report})
+    row = conn.execute("SELECT result, message FROM nr_login_attempt").fetchone()
+    assert (row["result"], row["message"]) == ("error", "나라 앱 전송 실패")
+    assert site.requested == ["1000000001"] and summary.stopped is True
+    assert any("나라 앱 전송 실패" in t for t in messenger.sent)

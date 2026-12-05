@@ -853,6 +853,9 @@ def nr_org_disable(bizno: str = typer.Argument(...), db: Path = typer.Option(DEF
 def nr_bot(
     db: Path = typer.Option(DEFAULT_DB),
     env: Path = typer.Option(DEFAULT_ENV, help="비밀값 파일"),
+    setup: bool = typer.Option(
+        False, "--setup", help="처음 한 번: 봇 전용 브라우저에서 나라 앱 접근 권한을 허용한다"
+    ),
 ) -> None:
     """신재생에너지센터 반자동 수집 봇. 텔레그램 지시를 기다리고 평일 10시에 회차를 연다."""
     secrets = load_secrets(env)
@@ -873,6 +876,16 @@ def nr_bot(
 
     extension = Path(secrets.nr_extension_dir).expanduser()
     profile = db.parent / "nr-profile"
+    if setup:
+        typer.echo(
+            "확장 설정 창이 열립니다.\n"
+            "5번 '나라 앱으로 보내기'에서 [저장 후 연결 테스트]를 누르고,\n"
+            "크롬이 묻는 접근 권한을 허용하세요.\n"
+            "'연결 성공'을 확인한 뒤 브라우저 창을 닫으면 끝납니다."
+        )
+        with PlaywrightSite(extension, profile, NARA_LOCAL_URL, secrets.import_token) as site:
+            site.open_settings()
+        return
     tg = TelegramClient(secrets.telegram_token, secrets.telegram_chat)
     bot = NrBot(
         db,

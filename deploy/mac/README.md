@@ -84,8 +84,13 @@ deploy/mac/install.sh
 uv run playwright install chromium
 uv run nara nr-org add "<기관명>" <사업자등록번호> --note "<위임 근거>"
 uv run nara nr-org list
+uv run nara nr-bot --setup   # 처음 한 번: 확장 설정 5번에서 [저장 후 연결 테스트] → 접근 허용 → 창 닫기
 deploy/mac/install.sh
 ```
+
+`--setup`은 봇 전용 브라우저(`data/nr-profile`)의 확장이 나라 앱 주소에 접근하도록 크롬 권한을 한 번 허용받는다.
+이 권한이 없으면 수집 중 "나라 앱 전송 실패: Failed to fetch"로 멈추고, 봇이 그 이유를 텔레그램으로 알린다.
+봇을 터미널에서 직접 띄워 시험하던 중이면 `install.sh` 전에 그 봇을 끈다 — 같은 토큰으로 두 봇이 받으면 텔레그램이 거부한다.
 
 텔레그램 지시: `/수집`, `/수집 <기관명 일부>`, `/수집 <숫자>`, `/목록`, `/상태`, `/그만`, `/쉬기 <날짜>`.
 평일 10시에는 봇이 먼저 "시작할까요?"를 묻고, 사용자가 "시작"이라고 답한 뒤에만 인증 문자를 요청한다.
