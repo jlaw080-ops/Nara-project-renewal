@@ -93,3 +93,23 @@ def test_busan_is_focus_only_for_city_hall_and_district_offices():
     assert len(districts) == len(set(districts)) == 16
     assert is_focus_org("부산광역시 기장군", settings)
     assert not is_focus_org("부산광역시 상수도사업본부", settings)
+
+
+def test_load_secrets_reads_nr_bot_keys(tmp_path):
+    env = tmp_path / ".env"
+    env.write_text(
+        "NARA_NR_PHONE=010-0000-0000\nNARA_TELEGRAM_TOKEN=tok\n"
+        "NARA_TELEGRAM_CHAT=12345\nNARA_NR_EXTENSION_DIR=/x/ext\n",
+        encoding="utf-8",
+    )
+    secrets = load_secrets(env)
+    assert secrets.nr_phone == "010-0000-0000"
+    assert secrets.telegram_token == "tok"
+    assert secrets.telegram_chat == 12345
+    assert secrets.nr_extension_dir == "/x/ext"
+
+
+def test_telegram_chat_non_numeric_is_none(tmp_path):
+    env = tmp_path / ".env"
+    env.write_text("NARA_TELEGRAM_CHAT=abc\n", encoding="utf-8")
+    assert load_secrets(env).telegram_chat is None

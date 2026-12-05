@@ -255,3 +255,25 @@ CREATE TABLE IF NOT EXISTS setting_log (
   value     TEXT NOT NULL,
   target    TEXT
 );
+
+-- 신재생에너지센터 반자동 수집: 위임받은 기관과 로그인 시도 기록 (nara nr-org / nr-bot)
+CREATE TABLE IF NOT EXISTS nr_login_org (
+  id              INTEGER PRIMARY KEY,
+  name            TEXT NOT NULL,
+  bizno           TEXT NOT NULL UNIQUE,            -- 사업자등록번호, 숫자 10자리
+  enabled         INTEGER NOT NULL DEFAULT 1,
+  note            TEXT,
+  last_checked_at TEXT,                            -- 건너뜀·응답 없음은 갱신하지 않는다
+  last_result     TEXT                             -- success|not_member|code_wrong|no_reply|skipped|error
+);
+
+CREATE TABLE IF NOT EXISTS nr_login_attempt (
+  id          INTEGER PRIMARY KEY,
+  org_id      INTEGER NOT NULL REFERENCES nr_login_org(id),
+  started_at  TEXT NOT NULL,
+  finished_at TEXT,                                -- NULL이면 끝나지 않은 시도
+  result      TEXT,
+  sent        INTEGER NOT NULL DEFAULT 0,          -- 나라 앱으로 보낸 건수
+  errors      INTEGER NOT NULL DEFAULT 0,
+  message     TEXT
+);

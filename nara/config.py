@@ -30,6 +30,11 @@ class Secrets:
     backup_remote: str | None = None
     backup_dir: str | None = None
     import_token: str | None = None
+    # 신재생에너지센터 반자동 수집 봇(nr-bot)
+    nr_phone: str | None = None
+    telegram_token: str | None = None
+    telegram_chat: int | None = None
+    nr_extension_dir: str | None = None
 
 
 def load_settings(path: Path) -> Settings:
@@ -74,4 +79,15 @@ def load_secrets(env_path: Path | None = None) -> Secrets:
         backup_remote=pick("NARA_BACKUP_REMOTE"),
         backup_dir=pick("NARA_BACKUP_DIR"),
         import_token=pick("NARA_IMPORT_TOKEN"),
+        nr_phone=pick("NARA_NR_PHONE"),
+        telegram_token=pick("NARA_TELEGRAM_TOKEN"),
+        telegram_chat=_as_int(pick("NARA_TELEGRAM_CHAT")),
+        nr_extension_dir=pick("NARA_NR_EXTENSION_DIR"),
     )
+
+
+def _as_int(value: str | None) -> int | None:
+    try:
+        return int(value) if value else None
+    except ValueError:
+        return None

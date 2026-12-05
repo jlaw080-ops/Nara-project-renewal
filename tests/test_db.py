@@ -83,3 +83,12 @@ def test_migrate_adds_the_lookup_columns_to_an_older_database(tmp_path):
 
 def test_attachments_live_next_to_the_database(tmp_path):
     assert attachments_dir(tmp_path / "data" / "nara.db") == tmp_path / "data" / "attachments"
+
+
+def test_migrate_creates_nr_login_tables(tmp_path):
+    conn = connect(tmp_path / "test.db")
+    first = migrate(conn)
+    second = migrate(conn)
+    names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert {"nr_login_org", "nr_login_attempt"} <= names
+    assert first == second
