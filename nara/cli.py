@@ -1,3 +1,4 @@
+import logging
 import shutil
 import socket
 import subprocess
@@ -23,7 +24,9 @@ from nara.doctor import run_checks
 from nara.google import search_news
 from nara.llm import adjudicate, ask_dept
 from nara.migrate_sheets import import_tab
+from nara.nr_bot import NrBot
 from nara.nr_match import OVERLAP_MIN, overlaps
+from nara.nr_org import add_org, list_orgs, set_enabled
 from nara.runlog import run_log
 from nara.settings_store import current_settings, seed_settings
 from nara.slot import SLOTS, Step
@@ -31,6 +34,7 @@ from nara.slot import acquire as acquire_slot
 from nara.slot import plan as slot_plan
 from nara.slot import release as release_slot
 from nara.status import update_statuses
+from nara.telegram import TelegramClient
 from nara.web.app import create_app
 
 app = typer.Typer(help="나라장터 설계용역 수집·조사 도구")
@@ -788,3 +792,93 @@ def migrate_tsv(
 
 if __name__ == "__main__":
     app()
+
+
+NARA_LOCAL_URL = "http://127.0.0.1:8120"
+nr_org_app = typer.Typer(help="신재생에너지센터에 위임받아 로그인하는 기관을 관리한다")
+app.add_typer(nr_org_app, name="nr-org")
+
+
+def _hyphen(bizno: str) -> str:
+    return f"{bizno[:3]}-{bizno[3:5]}-{bizno[5:]}"
+
+
+@nr_org_app.command("add")
+def nr_org_add(
+    name: str = typer.Argument(..., help="기관명"),
+    bizno: str = typer.Argument(..., help="사업자등록번호(하이픈 있어도 된다)"),
+    note: str | None = typer.Option(None, help="메모(위임 근거 등)"),
+    db: Path = typer.Option(DEFAULT_DB),
+) -> None:
+    """위임받은 기관을 등록한다. 등록된 기관만 수집 대상이 된다."""
+    conn = _open_db(db)
+    try:
+        org = add_org(conn, name, bizno, note)
+    except ValueError as exc:
+        raise _fail(exc) from exc
+    typer.echo(f"등록: {org.name} {_hyphen(org.bizno)}")
+
+
+@nr_org_app.command("list")
+def nr_org_list(db: Path = typer.Option(DEFAULT_DB)) -> None:
+    """등록된 기관과 마지막 확인."""
+    conn = _open_db(db)
+    for org in list_orgs(conn):
+        state = "사용" if org.enabled else "사용 중지"
+        last = (org.last_checked_at or "확인 전")[:10]
+        typer.echo(f"{org.name}\t{_hyphen(org.bizno)}\t{state}\t{last}\t{org.last_result or '-'}")
+
+
+def _nr_org_toggle(bizno: str, db: Path, enabled: bool) -> None:
+    conn = _open_db(db)
+    try:
+        set_enabled(conn, bizno, enabled)
+    except ValueError as exc:
+        raise _fail(exc) from exc
+    typer.echo("사용" if enabled else "사용 중지")
+
+
+@nr_org_app.command("enable")
+def nr_org_enable(bizno: str = typer.Argument(...), db: Path = typer.Option(DEFAULT_DB)) -> None:
+    """기관을 다시 수집 대상에 넣는다."""
+    _nr_org_toggle(bizno, db, True)
+
+
+@nr_org_app.command("disable")
+def nr_org_disable(bizno: str = typer.Argument(...), db: Path = typer.Option(DEFAULT_DB)) -> None:
+    """위임이 끝난 기관을 수집 대상에서 뺀다."""
+    _nr_org_toggle(bizno, db, False)
+
+
+@app.command("nr-bot")
+def nr_bot(
+    db: Path = typer.Option(DEFAULT_DB),
+    env: Path = typer.Option(DEFAULT_ENV, help="비밀값 파일"),
+) -> None:
+    """신재생에너지센터 반자동 수집 봇. 텔레그램 지시를 기다리고 평일 10시에 회차를 연다."""
+    secrets = load_secrets(env)
+    required = {
+        "NARA_NR_PHONE": secrets.nr_phone,
+        "NARA_TELEGRAM_TOKEN": secrets.telegram_token,
+        "NARA_TELEGRAM_CHAT": secrets.telegram_chat,
+        "NARA_NR_EXTENSION_DIR": secrets.nr_extension_dir,
+        "NARA_IMPORT_TOKEN": secrets.import_token,
+    }
+    missing = [key for key, value in required.items() if value in (None, "")]
+    if missing:
+        typer.echo(f".env에 없는 값: {', '.join(missing)}", err=True)
+        raise typer.Exit(code=1)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    _open_db(db).close()
+    from nara.nr_site import PlaywrightSite  # 브라우저 의존성은 봇을 켤 때만 부른다
+
+    extension = Path(secrets.nr_extension_dir).expanduser()
+    profile = db.parent / "nr-profile"
+    tg = TelegramClient(secrets.telegram_token, secrets.telegram_chat)
+    bot = NrBot(
+        db,
+        tg,
+        secrets.nr_phone,
+        lambda: PlaywrightSite(extension, profile, NARA_LOCAL_URL, secrets.import_token),
+    )
+    bot.run_forever()

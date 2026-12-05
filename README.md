@@ -59,44 +59,28 @@ Claude API 키가 없거나 답을 못 받은 건은 사유에 "Claude 확인 �
 `http://<이 PC IP>:8120` 주소를 알려 준다. 사내망 안에서는 http라 비밀번호가 암호화되지 않으니
 다른 곳에서 쓰는 비밀번호는 쓰지 않는다. 이 PC가 켜져 있어야 한다.
 
-### 이 PC에서 로그인과 함께 켜기
+### 상시 서버 (맥)
 
-작업 스케줄러의 `\nara\web` 작업이 Windows 로그인 때 창 없이 `nara serve --production`을 띄운다. 출력은
-`data\logs\web.log`에 쌓이고, 꺼지면 1분 뒤 다시 켜진다. 바탕화면의 "나라 앱" 아이콘으로 연다.
+맥 한 대가 조회 화면, 수집 3회(`nara run slot 09|12|15`), 매일 백업(`nara backup`), 외부 공개
+(Tailscale Funnel)를 맡는다. 절차는 [deploy/mac/README.md](deploy/mac/README.md)에 있다.
 
-```powershell
-# 지금 끄기 — 작업만 멈추면 서버 프로세스가 남으므로 8120 포트를 쓰는 프로세스도 끈다
-Stop-ScheduledTask -TaskPath '\nara\' -TaskName web; Get-NetTCPConnection -LocalPort 8120 -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force }
-Start-ScheduledTask -TaskPath '\nara\' -TaskName web    # 다시 켜기
-Disable-ScheduledTask -TaskPath '\nara\' -TaskName web  # 자동 실행 해제 (끄기와 함께)
-```
-
-작업은 등록만 저장소 밖(이 PC의 작업 스케줄러)에 있다. 다른 PC에 새로 둘 때는 `slot-09` 작업처럼
-`conhost.exe --headless cmd.exe /d /c "... uv run nara serve >> data\logs\web.log 2>&1"`을
-"로그온할 때" 트리거, 실행 시간 제한 없음, 실패 시 1분 뒤 재시작으로 등록한다.
-
-### 밖에서 열기 (Tailscale Funnel)
-
-이 PC의 Tailscale이 `https://<PC 이름>.<tailnet>.ts.net` 주소로 들어온 요청을 127.0.0.1:8120에 잇는다.
-Tailscale은 Windows 서비스라 부팅 때 켜지고, `funnel --bg` 설정도 재부팅 뒤 남는다. 이 PC가 켜져
-있고 로그인돼 있어야 열린다. 처음 한 번 이렇게 둔다.
-
-1. Tailscale 설치·로그인, `tailscale funnel --bg 8120` (처음엔 관리 화면에서 Funnel을 허용하는 링크가 나온다)
-2. `.env`에 `NARA_HOST=<위 주소의 호스트 이름>` — 쿠키를 https 전용으로 하고 그 주소만 믿는다
-3. `\nara\web` 작업을 `nara serve --production`(waitress)으로 띄운다
-
-```powershell
-& "C:\Program Files\Tailscale\tailscale.exe" funnel status          # 공개 상태 보기
-& "C:\Program Files\Tailscale\tailscale.exe" funnel --https=443 off  # 공개 끄기
+```bash
+deploy/mac/install.sh             # 등록(이미 있으면 새로 고침)
+deploy/mac/install.sh uninstall   # 서버와 예약 모두 해제
+/Applications/Tailscale.app/Contents/MacOS/Tailscale funnel status          # 공개 상태 보기
+/Applications/Tailscale.app/Contents/MacOS/Tailscale funnel --https=443 off  # 공개 끄기
 ```
 
 누구나 주소로 로그인 화면까지는 들어온다. 계정은 `uv run nara user add`로 사람마다 만든다.
+수집은 한 컴퓨터에서만 돌린다.
 
-서버가 켜져 있으면 `.venv`가 잠겨 `uv sync`가 실패한다. 의존성이 바뀐 코드를 받을 때는 먼저
-끄고, `uv sync` 뒤 다시 켠다.
+서버가 켜져 있으면 `.venv`가 잠겨 `uv sync`가 실패할 수 있다. 의존성이 바뀐 코드를 받을 때는 먼저
+해제하고, `uv sync` 뒤 다시 등록한다.
 
-서버 설치는 [deploy/setup.md](deploy/setup.md)에 있다. 서버에서는 `nara run slot 09|12|15`가
-하루 세 번 수집하고 `nara backup`이 매일 백업한다.
+신재생에너지센터 설치계획서는 위임받은 기관 계정으로 로그인해야 한다. 인증번호를 텔레그램으로 회신하는
+반자동 수집 봇(`nara nr-bot`)은 [deploy/mac/README.md](deploy/mac/README.md) 7장에 있다.
+
+리눅스 서버 설치는 [deploy/setup.md](deploy/setup.md)에 있다.
 
 ## 개발
 
