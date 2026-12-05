@@ -12,6 +12,7 @@ dependencies = [
     "pypdf>=6.19.0",
     "olefile>=0.47",
     "openpyxl>=3.1.5",
+    "playwright>=1.65.3",
 ]
 
 [project.scripts]
