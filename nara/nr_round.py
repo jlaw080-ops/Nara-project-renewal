@@ -39,6 +39,7 @@ class Messenger(Protocol):
     def send(self, text: str) -> int: ...
     def wait_reply(self, timeout_s: float) -> Reply | None: ...
     def delete(self, message_id: int) -> bool: ...
+    def flush(self) -> list[Reply]: ...
 
 
 class SiteSession(Protocol):
@@ -69,7 +70,15 @@ def format_summary(summary: RoundSummary, new_projects: int) -> str:
     )
 
 
+def discard_stale(messenger: Messenger) -> None:
+    """지난 질문에 대한 늦은 답을 버린다. 6자리 숫자는 인증번호일 수 있으니 대화방에서도 지운다."""
+    for reply in messenger.flush():
+        if re.fullmatch(r"\d{6}", reply.text.strip()):
+            messenger.delete(reply.message_id)
+
+
 def _confirm_start(messenger: Messenger, orgs: list[NrOrg]) -> bool:
+    discard_stale(messenger)
     names = ", ".join(o.name for o in orgs[:5]) + (" 외" if len(orgs) > 5 else "")
     messenger.send(
         f"설치계획서 수집: 오늘 대상 {len(orgs)}곳 ({names}). 시작할까요? (시작 / 건너뛰기)"
@@ -155,6 +164,7 @@ def _safe_logout(site: SiteSession) -> None:
 
 def _one_org(conn, attempt, org, phone, messenger, site, now, stop, summary) -> bool:
     """한 기관을 처리하고 회차를 계속할지 돌려준다."""
+    discard_stale(messenger)  # 인증 문자를 요청하기 전의 답만 버린다 — 요청 뒤 온 인증번호는 살린다
     outcome, site_message = site.request_code(org.bizno, phone)
     if outcome == "not_member":
         finish_attempt(conn, attempt, "not_member", now=now(), message=site_message)
@@ -171,6 +181,7 @@ def _one_org(conn, attempt, org, phone, messenger, site, now, stop, summary) -> 
     if answer == "no_reply":
         finish_attempt(conn, attempt, "no_reply", now=now())
         summary.skipped += 1
+        discard_stale(messenger)
         messenger.send(f"{org.name}: 답이 없어 건너뜁니다. 계속할까요? (시작 / 그만)")
         follow = messenger.wait_reply(CODE_WAIT_S)
         return follow is not None and follow.text.strip() == "시작"

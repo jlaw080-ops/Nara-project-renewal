@@ -24,8 +24,9 @@ from nara.nr_commands import (
     parse_rest_arg,
 )
 from nara.nr_org import NrOrg, close_orphan_attempts, find_orgs, list_orgs, pick_due
-from nara.nr_round import Reply, SiteSession, format_summary, run_round
+from nara.nr_round import Reply, SiteSession, discard_stale, format_summary, run_round
 from nara.nr_schedule import next_regular_at, regular_round_due
+from nara.runlog import run_log
 from nara.telegram import TelegramError, Update
 
 log = logging.getLogger("nara.nr_bot")
@@ -36,6 +37,7 @@ REGULAR_LIMIT = 5
 POLL_TIMEOUT_S = 30
 BACKOFF_START_S = 5
 BACKOFF_MAX_S = 60
+MAX_AGE_S = 300  # 이보다 오래된 지시·답은 쓰지 않는다 (늦게 전달된 메시지로 문자가 나가면 안 된다)
 
 HELP_TEXT = (
     "지시 목록\n"
@@ -75,6 +77,21 @@ class InboxMessenger:
 
     def delete(self, message_id: int) -> bool:
         return self._tg.delete(message_id)
+
+    def flush(self) -> list[Reply]:
+        pending: list[Reply] = []
+        while True:
+            try:
+                pending.append(self._inbox.get_nowait())
+            except queue.Empty:
+                return pending
+
+
+def configure_logging() -> None:
+    """로그 설정. httpx는 INFO에 요청 주소를 남기는데 주소에 봇 토큰이 들어 있어 낮춘다."""
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    for name in ("httpx", "httpcore"):
+        logging.getLogger(name).setLevel(logging.WARNING)
 
 
 def count_new_projects(conn: sqlite3.Connection, since: datetime) -> int:
@@ -133,8 +150,17 @@ class NrBot:
             self._thread.join(timeout)
 
     # ---------- 지시 ----------
+    def _is_old(self, update: Update) -> bool:
+        return bool(update.date) and self._now().timestamp() - update.date > MAX_AGE_S
+
     def handle_update(self, update: Update) -> None:
         command = parse_command(update.text)
+        if self._is_old(update):
+            if command is not None:
+                self._tg.send("오래된 지시라 무시했습니다. 다시 보내 주세요.")
+            elif re.fullmatch(r"\d{6}", update.text.strip()):
+                self._tg.delete(update.message_id)
+            return
         if command is None:
             self._plain_text(update)
             return
@@ -245,17 +271,21 @@ class NrBot:
         started = self._now()
         try:
             with self._conn() as conn:
-                with self._site_factory() as site:
-                    summary = run_round(
-                        conn,
-                        orgs,
-                        phone=self._phone,
-                        messenger=messenger,
-                        site=site,
-                        now=self._now,
-                        stop=stop,
-                        confirm_start=confirm,
-                    )
+                with run_log(conn, "nr-bot round", f"{len(orgs)}곳") as counters:
+                    with self._site_factory() as site:
+                        summary = run_round(
+                            conn,
+                            orgs,
+                            phone=self._phone,
+                            messenger=messenger,
+                            site=site,
+                            now=self._now,
+                            stop=stop,
+                            confirm_start=confirm,
+                        )
+                    counters.processed = summary.attempted
+                    counters.updated = summary.success
+                    counters.failed = summary.failed
                 if summary.attempted:
                     self._tg.send(format_summary(summary, count_new_projects(conn, started)))
         except Exception as exc:  # 회차 하나의 실패가 봇을 죽이지 않게
@@ -263,6 +293,8 @@ class NrBot:
             with contextlib.suppress(TelegramError):
                 self._tg.send(f"수집 중 오류로 멈췄습니다: {type(exc).__name__}")
         finally:
+            with contextlib.suppress(Exception):
+                discard_stale(messenger)  # 회차가 끝난 뒤 남은 6자리 답은 대화방에서 지운다
             self._inbox = None
             self._lock.release()
 
@@ -292,18 +324,29 @@ class NrBot:
         offset = self._drain()
         backoff = BACKOFF_START_S
         while not should_stop():
+            self._safely("정기 회차", self.tick)
             try:
-                self.tick()
                 poll = self._tg.get_updates(offset, POLL_TIMEOUT_S)
-                for update in poll.updates:
-                    self.handle_update(update)
-                if poll.next_offset is not None:
-                    offset = poll.next_offset
-                backoff = BACKOFF_START_S
             except TelegramError as exc:
                 log.warning("텔레그램 오류, %d초 뒤 다시: %s", backoff, exc)
                 self._sleep(backoff)
                 backoff = min(backoff * 2, BACKOFF_MAX_S)
+                continue
+            backoff = BACKOFF_START_S
+            for update in poll.updates:
+                # 처리하기 전에 넘긴다 — 처리에 실패해도 같은 지시를 다시 받지 않는다
+                offset = update.update_id + 1
+                self._safely("지시 처리", self.handle_update, update)
+            if poll.next_offset is not None:
+                offset = poll.next_offset
+
+    @staticmethod
+    def _safely(what: str, func: Callable, *args) -> None:
+        """한 번의 실패가 봇을 죽이지 않게 한다. 로그에는 예외 이름만 남긴다."""
+        try:
+            func(*args)
+        except Exception as exc:
+            log.error("%s 실패: %s", what, type(exc).__name__)
 
     def _drain(self) -> int | None:
         """봇이 꺼진 동안 쌓인 메시지는 버린다 — 지난 지시나 인증번호로 문자가 나가면 안 된다."""

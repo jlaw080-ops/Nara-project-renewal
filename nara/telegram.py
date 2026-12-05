@@ -19,6 +19,7 @@ class Update:
     update_id: int
     message_id: int
     text: str
+    date: int = 0  # 보낸 시각(초). 0이면 모른다
 
 
 @dataclass(frozen=True)
@@ -58,7 +59,9 @@ class TelegramClient:
             message = item.get("message") or {}
             text = message.get("text")
             if message.get("chat", {}).get("id") == self._chat_id and text is not None:
-                updates.append(Update(item["update_id"], message["message_id"], text))
+                updates.append(
+                    Update(item["update_id"], message["message_id"], text, message.get("date", 0))
+                )
         next_offset = max((item["update_id"] for item in raw), default=None)
         return Poll(updates, None if next_offset is None else next_offset + 1)
 

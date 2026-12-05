@@ -1,5 +1,7 @@
 import contextlib
 import itertools
+import logging
+import queue
 import time
 from datetime import datetime
 
@@ -7,9 +9,16 @@ import httpx
 import pytest
 
 from nara.db import connect, migrate
-from nara.nr_bot import APP_STATE_LAST_ROUND, APP_STATE_REST_UNTIL, NrBot, count_new_projects
+from nara.nr_bot import (
+    APP_STATE_LAST_ROUND,
+    APP_STATE_REST_UNTIL,
+    InboxMessenger,
+    NrBot,
+    configure_logging,
+    count_new_projects,
+)
 from nara.nr_org import add_org, start_attempt
-from nara.nr_round import CrawlReport
+from nara.nr_round import CrawlReport, Reply
 from nara.telegram import Poll, TelegramClient, TelegramError, Update
 
 NOW = datetime(2026, 12, 7, 10, 30, 0)  # 월요일
@@ -255,3 +264,96 @@ def test_summary_new_projects_counts_nr_plan_rows_new_since_round_start(setup):
         )
     conn.commit()
     assert count_new_projects(conn, NOW) == 1
+
+
+def test_logging_setup_keeps_bot_token_out_of_logs(caplog):
+    configure_logging()
+    handler = lambda r: httpx.Response(200, json={"ok": True, "result": []})  # noqa: E731
+    tg = TelegramClient(
+        "1:SECRETTOKEN", 7, client=httpx.Client(transport=httpx.MockTransport(handler))
+    )
+    with caplog.at_level(logging.INFO):
+        tg.get_updates(None, 0)
+    assert "SECRETTOKEN" not in caplog.text
+
+
+def test_failed_reply_does_not_reprocess_the_batch_and_later_updates_still_run(setup):
+    bot, tg, _, _ = setup
+    sends = itertools.count()
+    original = tg.send
+
+    def flaky(text):
+        if next(sends) == 0:
+            raise TelegramError("sendMessage 실패: HTTP 500")
+        return original(text)
+
+    tg.send = flaky
+    tg.polls = [Poll([], None), Poll([upd("/상태", 7), upd("/목록", 8)], 9), Poll([], None)]
+    bot.tick = lambda: None
+    ticks = itertools.count()
+    bot.run_forever(should_stop=lambda: next(ticks) >= 2)
+    assert tg.offsets[1:] == [None, 9]
+    assert any("가기관" in t for t in tg.sent)
+
+
+def test_unexpected_error_in_tick_does_not_kill_the_loop(setup):
+    bot, tg, _, _ = setup
+
+    def boom():
+        raise RuntimeError("database is locked")
+
+    bot.tick = boom
+    ticks = itertools.count()
+    bot.run_forever(should_stop=lambda: next(ticks) >= 2)
+    assert len(tg.offsets) >= 3
+
+
+def test_old_command_is_ignored_with_notice(setup):
+    bot, tg, factory, _ = setup
+    old = Update(1, 1, "/수집 가기관", int(NOW.timestamp()) - 600)
+    bot.handle_update(old)
+    assert factory.calls == 0 and "오래된" in tg.sent[-1]
+
+
+def test_fresh_command_is_processed(setup):
+    bot, tg, factory, _ = setup
+    bot.handle_update(Update(1, 1, "/수집 가기관", int(NOW.timestamp()) - 10))
+    wait_for(lambda: prompts(tg))
+    bot.handle_update(upd("건너뛰기", 3))
+    bot.join(3)
+    assert factory.calls == 1
+
+
+def test_old_six_digit_text_is_deleted_not_used(setup):
+    bot, tg, factory, _ = setup
+    bot.handle_update(Update(1, 33, "123456", int(NOW.timestamp()) - 600))
+    assert tg.deleted == [33] and factory.calls == 0
+
+
+def test_round_is_recorded_in_run_log(setup):
+    bot, tg, _, conn = setup
+    bot.handle_update(upd("/수집 가기관"))
+    wait_for(lambda: prompts(tg))
+    bot.handle_update(upd("건너뛰기", 3))
+    bot.join(3)
+    row = conn.execute("SELECT command, processed, status FROM run_log").fetchone()
+    assert row["command"] == "nr-bot round" and row["processed"] == 1
+
+
+def test_inbox_messenger_flush_returns_pending_and_empties_the_queue():
+    inbox = queue.Queue()
+    inbox.put(Reply("a", 1))
+    inbox.put(Reply("123456", 2))
+    messenger = InboxMessenger(FakeTG(), inbox)
+    assert [r.text for r in messenger.flush()] == ["a", "123456"]
+    assert messenger.flush() == []
+
+
+def test_leftover_six_digit_reply_is_deleted_when_the_round_ends(setup):
+    bot, tg, _, _ = setup
+    bot.handle_update(upd("/수집 가기관"))
+    wait_for(lambda: prompts(tg))
+    bot._inbox.put(Reply("건너뛰기", 3))
+    bot._inbox.put(Reply("424242", 77))
+    bot.join(3)
+    assert 77 in tg.deleted

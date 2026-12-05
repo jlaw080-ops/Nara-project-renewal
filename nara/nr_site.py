@@ -1,6 +1,7 @@
 """신재생에너지센터 사이트 조작 — 로그인 응답 판별과 확장 상태 읽기, Playwright 어댑터."""
 
 import contextlib
+import logging
 import re
 import threading
 import time
@@ -8,6 +9,8 @@ from pathlib import Path
 from typing import Literal
 
 from nara.nr_round import CrawlReport
+
+log = logging.getLogger("nara.nr_site")
 
 CodeOutcome = Literal["sent", "not_member", "error"]
 _SENT_WORD = "전송되었습니다"
@@ -92,6 +95,8 @@ class PlaywrightSite:
             self._page = self._ctx.pages[0] if self._ctx.pages else self._ctx.new_page()
             self._page.on("dialog", self._on_dialog)
             self._ctx.on("page", self._on_page)
+            # 지난번에 비정상 종료했으면 앞 기관의 로그인 쿠키가 남아 있을 수 있다
+            self._ctx.clear_cookies()
         except Exception:
             self.__exit__(None, None, None)
             raise
@@ -168,11 +173,27 @@ class PlaywrightSite:
 
     def logout(self) -> None:
         """로그아웃을 누르고 쿠키를 지운다 — 다음 기관에 세션이 남지 않게."""
-        with contextlib.suppress(Exception):
-            self._page.get_by_text("로그아웃").first.click(timeout=3_000)
-            self._page.wait_for_timeout(1_000)
+        if not self._click_logout():
+            log.warning("로그아웃 버튼을 찾지 못해 쿠키만 지웠습니다")
         for popup in list(self._popups):
             with contextlib.suppress(Exception):
                 popup.close()
         with contextlib.suppress(Exception):
             self._ctx.clear_cookies()
+
+    def _click_logout(self) -> bool:
+        """로그아웃 버튼은 글자 링크가 아닐 수 있다 — 글자·버튼 값·title·alt 순으로 찾는다."""
+        page = self._page
+        candidates = [
+            page.get_by_text("로그아웃"),
+            page.locator("input[value*='로그아웃']"),
+            page.locator("[title*='로그아웃']"),
+            page.locator("img[alt*='로그아웃']"),
+        ]
+        for locator in candidates:
+            with contextlib.suppress(Exception):
+                if locator.count():
+                    locator.first.click(timeout=3_000)
+                    page.wait_for_timeout(1_000)
+                    return True
+        return False

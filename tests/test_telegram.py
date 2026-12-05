@@ -82,3 +82,15 @@ def test_errors_never_contain_token_on_connection_failure():
     assert "SECRET" not in str(caught.value)
     assert "SECRET" not in repr(caught.value.__cause__)
     assert caught.value.__suppress_context__ is True
+
+
+def test_get_updates_carries_message_date():
+    item = {
+        "update_id": 3,
+        "message": {"message_id": 1, "chat": {"id": CHAT}, "text": "/수집", "date": 1_700_000_000},
+    }
+    poll = _client(lambda r: httpx.Response(200, json={"ok": True, "result": [item]})).get_updates(
+        None
+    )
+    assert poll.updates[0].date == 1_700_000_000
+    assert poll.updates[0].update_id == 3

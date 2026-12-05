@@ -1,4 +1,3 @@
-import logging
 import shutil
 import socket
 import subprocess
@@ -24,7 +23,7 @@ from nara.doctor import run_checks
 from nara.google import search_news
 from nara.llm import adjudicate, ask_dept
 from nara.migrate_sheets import import_tab
-from nara.nr_bot import NrBot
+from nara.nr_bot import NrBot, configure_logging
 from nara.nr_match import OVERLAP_MIN, overlaps
 from nara.nr_org import add_org, list_orgs, set_enabled
 from nara.runlog import run_log
@@ -868,7 +867,7 @@ def nr_bot(
     if missing:
         typer.echo(f".env에 없는 값: {', '.join(missing)}", err=True)
         raise typer.Exit(code=1)
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    configure_logging()
     _open_db(db).close()
     from nara.nr_site import PlaywrightSite  # 브라우저 의존성은 봇을 켤 때만 부른다
 

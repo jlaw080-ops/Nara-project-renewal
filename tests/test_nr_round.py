@@ -13,8 +13,9 @@ OK_CRAWL = CrawlReport(sent=4, errors=0, assist=False, finished=True)
 
 
 class FakeMessenger:
-    def __init__(self, events, replies, delete_ok=True):
+    def __init__(self, events, replies, delete_ok=True, stale=()):
         self.events, self.replies, self.delete_ok = events, list(replies), delete_ok
+        self.stale = list(stale)
         self.sent, self.deleted = [], []
 
     def send(self, text):
@@ -31,6 +32,11 @@ class FakeMessenger:
     def delete(self, message_id):
         self.deleted.append(message_id)
         return self.delete_ok
+
+    def flush(self):
+        stale, self.stale = self.stale, []
+        self.events.append(("flush", len(stale)))
+        return stale
 
 
 class FakeSite:
@@ -78,9 +84,9 @@ def orgs(conn):
     return [add_org(conn, "가기관", "1000000001"), add_org(conn, "나기관", "1000000002")]
 
 
-def run(conn, orgs, replies, *, confirm=False, site_kw=None, delete_ok=True, stop=None):
+def run(conn, orgs, replies, *, confirm=False, site_kw=None, delete_ok=True, stop=None, stale=()):
     events = []
-    messenger = FakeMessenger(events, replies, delete_ok)
+    messenger = FakeMessenger(events, replies, delete_ok, stale)
     site = FakeSite(events, **(site_kw or {}))
     summary = run_round(
         conn,
@@ -115,7 +121,7 @@ def test_regular_round_cancelled_on_skip_or_silence(conn, orgs, replies):
 
 def test_manual_round_requests_code_without_confirmation(conn, orgs):
     _, _, _, events = run(conn, orgs[:1], ["123456"], confirm=False)
-    assert events[0][0] == "request"
+    assert [e for e in events if e[0] != "flush"][0][0] == "request"
 
 
 def test_not_member_org_is_recorded_and_next_org_continues_without_code_prompt(conn, orgs):
@@ -213,3 +219,18 @@ def test_summary_text_has_counts_and_no_phone_number(conn, orgs):
 def test_format_summary_marks_stopped():
     summary = RoundSummary(1, 0, 0, 0, 1, 0, 0, True)
     assert "중단" in format_summary(summary, 0)
+
+
+def test_stale_replies_are_dropped_before_the_sms_request_and_six_digit_ones_deleted(conn, orgs):
+    stale = [Reply("건너뛰기", 11), Reply("999999", 12)]
+    _, messenger, site, events = run(conn, orgs[:1], ["123456"], stale=stale)
+    assert site.submitted == ["123456"]
+    assert 12 in messenger.deleted and 11 not in messenger.deleted
+    kinds = [e[0] for e in events]
+    assert kinds.index("flush") < kinds.index("request")
+
+
+def test_stale_replies_are_dropped_before_the_start_question(conn, orgs):
+    stale = [Reply("시작", 21)]
+    summary, _, site, _ = run(conn, orgs, ["건너뛰기"], confirm=True, stale=stale)
+    assert site.requested == [] and summary.stopped is True
