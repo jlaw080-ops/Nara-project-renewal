@@ -166,3 +166,22 @@ def test_the_review_filter_round_trips_through_the_url():
     assert f.dept_review and notes == []
     assert to_args(f)["dept"] == ["review"]
     assert "dept" not in to_args(parse_filters({})[0])
+
+
+def test_kind_filter_keeps_known_kinds_once_and_round_trips():
+    """기관 성격 칩은 여러 개를 함께 고를 수 있고, 정렬을 바꿔도 남아야 한다."""
+    f, notes = parse_filters({"kind": ["local", "education", "local"]})
+    assert f.kinds == ("local", "education") and notes == []
+    assert parse_filters(to_args(f)) == (f, [])
+
+
+def test_kind_filter_ignores_an_unknown_kind_and_says_so():
+    f, notes = parse_filters({"kind": ["private"]})
+    assert f.kinds == ()
+    assert notes and "private" in notes[0]
+
+
+def test_kind_values_never_enter_the_sql_text():
+    sql, params = build_list_query(Filters(kinds=("national", "public")))
+    assert "national" not in sql and "public" not in sql.replace("public_", "")
+    assert sql.count("?") == len(params)

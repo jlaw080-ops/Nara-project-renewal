@@ -9,6 +9,7 @@ import httpx
 from nara.config import Settings
 from nara.filters import is_focus_org, is_local_government, org_passes, title_passes
 from nara.g2b.list_api import NoticeItem, iter_notices
+from nara.org_kind import refresh_org_kinds
 from nara.runlog import RunCounters
 from nara.store import ensure_project, promote_focus_orgs, upsert_notice, upsert_org
 
@@ -71,6 +72,9 @@ def collect_range(
         if upsert_notice(conn, item, org_id, project_id, now):
             added += 1
             counters.updated += 1
+    # 새로 들어온 기관도 이번 실행에서 바로 '기관 성격' 필터에 걸리게 한다.
+    refresh_org_kinds(conn)
+    conn.commit()
     return added
 
 

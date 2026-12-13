@@ -6,6 +6,7 @@ import sqlite3
 from nara.config import Settings
 from nara.filters import is_focus_org
 from nara.g2b.list_api import NoticeItem
+from nara.org_kind import classify
 
 WEEKDAY_GROUPS = 5
 
@@ -22,8 +23,9 @@ def upsert_org(
         return row["id"]
     focus = is_focus_org(name, settings)
     cursor = conn.execute(
-        "INSERT INTO org (name, tier, weekday_group, added_at) VALUES (?, ?, ?, ?)",
-        (name, "focus" if focus else "rest", None, now),
+        "INSERT INTO org (name, tier, weekday_group, added_at, kind) VALUES (?, ?, ?, ?, ?)",
+        # 성격은 이름으로 먼저 매기고, 공고 코드가 들어오면 refresh_org_kinds가 고친다.
+        (name, "focus" if focus else "rest", None, now, classify(name, "")),
     )
     org_id = cursor.lastrowid
     if not focus:

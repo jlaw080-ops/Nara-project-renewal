@@ -5,6 +5,7 @@ from datetime import datetime
 from importlib import resources
 from pathlib import Path
 
+from nara.org_kind import refresh_org_kinds
 from nara.sheet_memory import seed as seed_sheet_memory
 
 SCHEMA_VERSION = 1
@@ -50,6 +51,9 @@ def migrate(conn: sqlite3.Connection) -> int:
     _add_column(conn, "dept_contact", "auto_fields", "TEXT")
     _add_column(conn, "project", "winner", "TEXT")
     _add_column(conn, "project", "award_date", "TEXT")
+    _add_column(conn, "org", "kind", "TEXT")
+    # 기관 성격은 코드·이름에서 나오는 값이다. 열 때마다 다시 매긴다(수백 곳이라 가볍다).
+    refresh_org_kinds(conn)
     conn.execute(
         "INSERT INTO app_state (key, value) VALUES ('schema_version', ?) "
         "ON CONFLICT(key) DO UPDATE SET value = excluded.value",

@@ -308,6 +308,30 @@ def test_focus_only_keeps_focus_orgs(world):
     ]
 
 
+def test_kind_filter_keeps_only_orgs_of_the_chosen_kinds(world):
+    """기관 성격으로 거른다. 둘을 고르면 둘 중 하나에 속한 기관의 사업이 모두 나온다."""
+    path, _ = world
+    conn = connect(path)
+    conn.execute("UPDATE org SET kind = 'education' WHERE name = '경기도 성남시'")
+    conn.commit()
+    conn.close()
+    assert set(_names(_list(path, kinds=("education",)))) == {
+        "성남시 박물관",
+        "여수동 100% 친환경 센터",
+        "성남시 문화복합시설",
+    }
+    assert len(_list(path, kinds=("education", "local")).rows) == 6
+    assert _list(path, kinds=("public",)).rows == []
+
+
+def test_kind_chips_show_on_the_list_and_in_the_conditions(world):
+    path, _ = world
+    text = _text(_client(path).get("/?kind=local"))
+    assert 'name="kind" value="local" checked' in text
+    assert "공공기관·지방공기업" in text
+    assert "지자체" in text
+
+
 def test_list_reports_truncation_instead_of_dropping_rows_silently(world, monkeypatch):
     monkeypatch.setattr("nara.web.query.LIST_LIMIT", 2)
     result = _list(world[0])

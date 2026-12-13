@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
 
+from nara.org_kind import KIND_LABELS
 from nara.verdict import BEFORE, BUILDING, DONE, UNKNOWN
 
 SORT_KEYS = ("org", "name", "notice_date", "open_date", "verdict")
@@ -25,6 +26,7 @@ class Filters:
     date_from: str = ""
     date_to: str = ""
     verdicts: tuple[str, ...] = ()
+    kinds: tuple[str, ...] = ()  # 기관 성격 키. nara.org_kind.KIND_LABELS
     dept_review: bool = False
     hidden: bool = False  # True면 숨긴 사업만, 아니면 숨긴 사업을 뺀다
     sort: str = DEFAULT_SORT
@@ -92,6 +94,16 @@ def _parse_verdicts(raw_values: list[str], notes: list[str]) -> tuple[str, ...]:
     return tuple(verdicts)
 
 
+def _parse_kinds(raw_values: list[str], notes: list[str]) -> tuple[str, ...]:
+    kinds: list[str] = []
+    for raw in raw_values:
+        if raw not in KIND_LABELS:
+            notes.append(f"기관 성격 값 '{raw}'은 알 수 없어 무시했습니다")
+        elif raw not in kinds:
+            kinds.append(raw)
+    return tuple(kinds)
+
+
 def _parse_sort(raw: str, notes: list[str]) -> str:
     if not raw:
         return DEFAULT_SORT
@@ -111,6 +123,7 @@ def parse_filters(args: Mapping[str, list[str]]) -> tuple[Filters, list[str]]:
     orgs = _parse_orgs(args.get("org") or [], notes)
     date_from, date_to = _parse_dates(args, notes)
     verdicts = _parse_verdicts(args.get("verdict") or [], notes)
+    kinds = _parse_kinds(args.get("kind") or [], notes)
     sort = _parse_sort(_first(args, "sort"), notes)
     filters = Filters(
         orgs=orgs,
@@ -119,6 +132,7 @@ def parse_filters(args: Mapping[str, list[str]]) -> tuple[Filters, list[str]]:
         date_from=date_from,
         date_to=date_to,
         verdicts=verdicts,
+        kinds=kinds,
         dept_review=_first(args, "dept") == "review",
         hidden=_first(args, "hidden") == "1",
         sort=sort,
@@ -145,6 +159,8 @@ def to_args(f: Filters) -> dict[str, list[str]]:
         args["to"] = [f.date_to]
     if f.verdicts:
         args["verdict"] = list(f.verdicts)
+    if f.kinds:
+        args["kind"] = list(f.kinds)
     if f.dept_review:
         args["dept"] = ["review"]
     if f.hidden:
@@ -262,6 +278,9 @@ def _where(f: Filters, include_dates: bool) -> tuple[str, list]:
         if NO_VERDICT in f.verdicts:
             parts.append("ls.verdict IS NULL")
         clauses.append(f"({' OR '.join(parts)})")
+    if f.kinds:
+        clauses.append(f"o.kind IN ({', '.join('?' * len(f.kinds))})")
+        params.extend(f.kinds)
     if f.dept_review:
         clauses.append("(lr.project_id IS NOT NULL AND ld.exec_dept IS NULL)")
     return " WHERE " + " AND ".join(clauses), params

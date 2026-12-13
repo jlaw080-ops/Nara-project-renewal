@@ -4,7 +4,8 @@ CREATE TABLE IF NOT EXISTS org (
   tier          TEXT NOT NULL DEFAULT 'rest',   -- 'focus' | 'rest'
   weekday_group INTEGER,                        -- 1~5, 비관심 기관만
   sheet_tab     TEXT,
-  added_at      TEXT NOT NULL
+  added_at      TEXT NOT NULL,
+  kind          TEXT          -- national|local|education|public|other, nara.org_kind가 매긴다
 );
 
 CREATE TABLE IF NOT EXISTS project (

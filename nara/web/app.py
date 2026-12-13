@@ -39,6 +39,7 @@ from nara.nr_apply import (
 )
 from nara.nr_match import candidates
 from nara.nr_plan import load_energy
+from nara.org_kind import KIND_LABELS
 from nara.runlog import run_log
 from nara.settings_store import current_settings, seed_settings
 from nara.slot import is_locked
@@ -115,6 +116,7 @@ def _conditions(f: Filters, org_names: dict[int, str]) -> list[str]:
     if f.has_date:
         parts.append(f"공고일 {f.date_from}~{f.date_to}")
     parts.extend(f.verdicts)
+    parts.extend(KIND_LABELS[k] for k in f.kinds)
     if f.dept_review:
         parts.append("실행부서 검토 필요")
     if f.hidden:
@@ -449,6 +451,7 @@ def create_app(
             conditions=_conditions(f, {o["id"]: o["name"] for o in orgs}),
             sort_links=_sort_links(f),
             verdict_choices=VERDICT_CHOICES,
+            kind_labels=KIND_LABELS,
             no_verdict=NO_VERDICT,
         )
 
