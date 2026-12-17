@@ -151,10 +151,20 @@ def test_stop_command_ends_round_during_wait(setup):
     assert any("중단" in t for t in tg.sent) and factory.site.submitted == []
 
 
-def test_six_digit_text_outside_a_round_is_ignored_and_deleted(setup):
+def test_six_digit_text_outside_a_round_is_deleted_unused_and_explained(setup):
     bot, tg, factory, _ = setup
     bot.handle_update(upd("123456", message_id=9))
-    assert tg.deleted == [9] and factory.calls == 0 and tg.sent == []
+    assert tg.deleted == [9] and factory.calls == 0
+    # 무엇이 안 됐는지 알려 주되, 인증번호를 다시 적지는 않는다
+    assert len(tg.sent) == 1 and "123456" not in tg.sent[0] and "/수집" in tg.sent[0]
+
+
+def test_plain_text_outside_a_round_tells_how_to_restart_and_starts_nothing(setup):
+    # 건너뛴 뒤 "시작"·기관명만 보내면 아무 답이 없어 진행되는 줄 알고 기다리게 된다
+    bot, tg, factory, _ = setup
+    bot.handle_update(upd("안성시 다시"))
+    assert factory.calls == 0 and tg.deleted == []
+    assert "진행 중인 수집이 없습니다" in tg.sent[-1] and "/수집 <기관명>" in tg.sent[-1]
 
 
 def test_regular_round_opens_once_per_day_and_records_last_round_before_asking(setup):

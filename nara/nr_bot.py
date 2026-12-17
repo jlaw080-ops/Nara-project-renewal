@@ -49,6 +49,10 @@ HELP_TEXT = (
     "/그만 — 진행 중인 수집 끝내기\n"
     "/쉬기 <날짜> — 그날까지 정기 수집 쉬기 (풀려면 /쉬기 해제)"
 )
+IDLE_TEXT = (
+    "진행 중인 수집이 없습니다. 보낸 메시지는 쓰지 않았습니다.\n"
+    "다시 하려면 /수집 <기관명> (예: /수집 안성), 지시 목록은 /도움말"
+)
 
 
 class Telegram(Protocol):
@@ -177,8 +181,10 @@ class NrBot:
         inbox = self._inbox
         if self._lock.locked() and inbox is not None:
             inbox.put(Reply(update.text, update.message_id))
-        elif re.fullmatch(r"\d{6}", update.text.strip()):
+            return
+        if re.fullmatch(r"\d{6}", update.text.strip()):
             self._tg.delete(update.message_id)  # 기다리는 회차가 없으면 인증번호로 쓰지 않는다
+        self._tg.send(IDLE_TEXT)  # 답이 없으면 진행되는 줄 알고 기다리게 된다
 
     def _help(self, _arg: str | None = None) -> None:
         self._tg.send(HELP_TEXT)
