@@ -217,6 +217,19 @@ CREATE TABLE IF NOT EXISTS nr_plan (
   match_score   REAL,
   skipped       TEXT                               -- 웹 수정 때문에 반영하지 않은 칸, 쉼표로
 );
+
+-- 설치계획서에 붙은 파일. 내용은 첨부 폴더의 nr/<plan_id>/ 아래에 둔다.
+CREATE TABLE IF NOT EXISTS nr_plan_file (
+  id          INTEGER PRIMARY KEY,
+  plan_id     INTEGER NOT NULL REFERENCES nr_plan(id),
+  kind        TEXT NOT NULL,                     -- drawing|equipment|geo_review
+  filename    TEXT NOT NULL,
+  path        TEXT NOT NULL,                     -- 첨부 폴더 기준 경로
+  size        INTEGER NOT NULL,
+  sha256      TEXT NOT NULL,
+  received_at TEXT NOT NULL,
+  UNIQUE (plan_id, kind, sha256)
+);
 CREATE INDEX IF NOT EXISTS idx_nr_plan_project ON nr_plan(project_id);
 
 -- 부서장 연락처. 기관+부서마다 한 줄 — 같은 부서가 실행부서인 사업이 모두 같이 쓴다.

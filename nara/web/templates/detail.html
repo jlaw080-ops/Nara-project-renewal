@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import verdict_badge %}
+{% from "_macros.html" import nr_file_list, verdict_badge %}
 {% macro err(key) %}{% if errors.get(key) %}<span class="field__error">{{ errors[key] }}</span>{% endif %}{% endmacro %}
 {% macro invalid(key) %}{% if errors.get(key) %} aria-invalid="true"{% endif %}{% endmacro %}
 {% macro val(key, current) %}{{ form.get(key, current if current is not none else '') }}{% endmacro %}
@@ -331,6 +331,7 @@
     <a class="title" href="{{ url_for('nr_detail', plan_id=n.id) }}">{{ n.key }}</a>
     <div class="muted">{{ n.building_name }} · {{ n.dept|dash }} · {{ n.updated_at[:10] }} 받음</div>
     <div class="nr-plan__energy">{% for e in load_energy(n.energy_json) %}{{ e.source }} {{ e.form }} {{ e.capacity_kw }} kW{% if not loop.last %}<br>{% endif %}{% else %}—{% endfor %}</div>
+    {{ nr_file_list(nr_files(n.id)) }}
     <div><span class="badge badge--unknown">{{ n.match_state }}</span>{% if n.skipped %} <span class="bad">웹에서 고친 값이 있어 반영하지 않음: {{ n.skipped }}</span>{% endif %}</div>
   </div>
   {% endfor %}
