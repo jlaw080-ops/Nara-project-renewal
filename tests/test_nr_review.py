@@ -20,6 +20,8 @@ class FakeServer(ThreadingHTTPServer):
         self.calls: list[str] = []
         self.files: list[tuple[dict, bytes]] = []
         self.logins_needed = 1
+        self.attached = "검토서 원본.pdf"  # None이면 붙은 파일이 없다
+        self.download = b"%PDF-1.7 original"
 
     @property
     def url(self):
@@ -30,11 +32,11 @@ class FakeHandler(BaseHTTPRequestHandler):
     def log_message(self, *_args):
         pass
 
-    def _reply(self, body: str):
+    def _reply(self, body: str | bytes):
         self.send_response(200)
         self.send_header("content-type", "text/html; charset=utf-8")
         self.end_headers()
-        self.wfile.write(body.encode())
+        self.wfile.write(body if isinstance(body, bytes) else body.encode())
 
     def do_GET(self):
         self._reply("<body>목록</body>")
@@ -46,13 +48,26 @@ class FakeHandler(BaseHTTPRequestHandler):
         if path.path == nr_review.VIEW_PATH:
             form = parse_qs(body.decode())
             ready = self.server.calls.count(nr_review.SSO_PATH) >= self.server.logins_needed
-            number = form["hidHEATH_USE_NO"][0] if ready else ""
+            number = form["hidHEATH_USE_NO"][0]
+            name = self.server.attached
+            link = (
+                f"<a onclick=\"javascript:fn_DownloadFile('{number}');\">{name}</a>"
+                if name and ready
+                else ""
+            )
+            select = nr_review.SELECT_PATH if ready else "/none.do"
             # 열자마자 확인 창을 띄우고 저장 주소를 부르는 최악의 화면
             self._reply(
-                f"<body>지열이용검토서 <input value='{number}'><script>window.print();"
+                f"<body>지열이용검토서 <form id='formSearch'><input name='P_HEATH_USE_NO' "
+                f"value='{number}'><input type='file' name='file_0'></form>{link}"
+                "<script>window.print();"
+                f"fetch('{select}', {{method: 'POST'}});"
                 "if (confirm('저장?')) fetch('/accepted.do', {method: 'POST'});"
                 "fetch('/I0/CST_I0/I0_01_01_030_pop_M.do', {method: 'POST'});</script></body>"
             )
+        elif path.path == nr_review.FILE_PATH:
+            assert REVIEW["no"].encode() in body
+            self._reply(self.server.download)
         elif path.path == "/api/nr-plans/file":
             self.server.files.append((parse_qs(path.query), body))
             self._reply("{}")
@@ -102,16 +117,30 @@ def _save(ctx, server, stop=None, debug_dir=None):
     return result, worker
 
 
-def test_review_is_saved_as_pdf_without_changing_the_site(ctx, server):
+def test_the_original_file_is_saved_without_changing_the_site(ctx, server):
     result, worker = _save(ctx, server)
     assert result == (1, 0)
     query, body = server.files[0]
     assert query["kind"] == ["geo_review"] and query["key"] == ["2601150001"]
-    assert query["name"] == ["지열이용검토서_202500243.pdf"] and body.startswith(b"%PDF")
-    assert worker.marks == [["2601150001", "review-202500243"]]
+    assert query["name"] == ["검토서 원본.pdf"] and body == server.download
+    assert worker.marks == [["2601150001", "reviewfile-202500243"]]
     assert "/accepted.do" not in server.calls
     assert not any(c.endswith("_M.do") for c in server.calls)
     assert len(ctx.pages) == 1  # 연 창은 닫는다
+
+
+def test_the_screen_is_printed_when_no_file_is_attached(ctx, server):
+    server.attached = None
+    assert _save(ctx, server)[0] == (1, 0)
+    query, body = server.files[0]
+    assert query["name"] == ["지열이용검토서_202500243_화면.pdf"] and body.startswith(b"%PDF")
+
+
+@pytest.mark.parametrize("sent", [b"<html>login</html>", b"", b"not a pdf"])
+def test_a_wrong_download_is_a_failure(ctx, server, sent):
+    server.download = sent
+    result, worker = _save(ctx, server)
+    assert result == (0, 1) and server.files == [] and worker.marks == []
 
 
 def test_a_late_login_is_tried_once_more(ctx, server):
