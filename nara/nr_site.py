@@ -3,6 +3,7 @@
 import contextlib
 import logging
 import re
+import shutil
 import threading
 import time
 from pathlib import Path
@@ -66,6 +67,18 @@ PANEL_START = "#nrcrawl-panel [data-act=start]"
 PANEL_STOP = "#nrcrawl-panel [data-act=stop]"
 
 
+def drop_cached_worker(profile_dir: Path) -> None:
+    """프로필에 남은 확장 백그라운드 코드를 지워, 켤 때마다 폴더의 것을 읽게 한다.
+
+    크로미움은 확장 파일(과 버전)이 바뀌어도 한 번 등록한 서비스 워커를 계속 쓴다.
+    2027-01-01에 1.7.0을 놓고도 1.6.0 백그라운드가 돌아 첨부를 하나도 받지 못했다.
+    수집 기록과 설정(chrome.storage)은 다른 폴더에 있어 그대로 남는다.
+    """
+    cache = Path(profile_dir) / "Default" / "Service Worker"
+    if cache.exists():
+        shutil.rmtree(cache)
+
+
 class PlaywrightSite:
     """전용 Chromium에 확장을 불러 로그인하고, 확장의 [크롤링 시작]을 눌러 수집시킨다.
 
@@ -85,6 +98,7 @@ class PlaywrightSite:
 
         self._pw = sync_playwright().start()
         try:
+            drop_cached_worker(self._profile_dir)
             ext = str(self._extension_dir.resolve())
             self._ctx = self._pw.chromium.launch_persistent_context(
                 str(self._profile_dir.resolve()),
