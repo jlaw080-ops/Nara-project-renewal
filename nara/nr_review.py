@@ -28,7 +28,8 @@ SETTLE_MS = 4_000
 TRIES = 2  # 지열 시스템 로그인이 늦게 먹으면 첫 화면이 비어 온다
 
 _SSO_JS = """async (path) => { const r = await fetch(path, {method: 'POST',
-  headers: {'X-Requested-With': 'XMLHttpRequest'}}); return r.status; }"""
+  signal: AbortSignal.timeout(30000), headers: {'X-Requested-With': 'XMLHttpRequest'}});
+  return r.status; }"""
 _OPEN_JS = """([path, data]) => { const f = document.createElement('form');
   f.method = 'post'; f.action = path; f.target = '_blank';
   for (const [k, v] of Object.entries(data)) { const i = document.createElement('input');
@@ -45,7 +46,8 @@ _FETCH_JS = """async ([path, no]) => {
   const key = document.getElementById('hidHEATH_USE_NO'); if (key) key.value = no;
   const form = document.getElementById('formSearch');
   if (!form) return {error: '내려받기 폼이 없습니다'};
-  const r = await fetch(path, {method: 'POST', body: new FormData(form)});
+  const r = await fetch(path, {method: 'POST', body: new FormData(form),
+    signal: AbortSignal.timeout(120000)});
   if (!r.ok) return {error: `내려받기 HTTP ${r.status}`};
   const blob = await r.blob();
   const url = await new Promise((done, fail) => { const f = new FileReader();
