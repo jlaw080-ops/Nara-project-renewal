@@ -67,3 +67,8 @@ def test_parse_crawl_state_stopped_on_failure_reports_problem():
     report = parse_crawl_state(state)
     assert report.finished is False
     assert report.problem == "나라 앱 전송 실패: Failed to fetch"
+
+
+def test_parse_crawl_state_counts_attachments():
+    report = parse_crawl_state({"running": True, "stats": {"files": 3, "fileErrors": 1}})
+    assert (report.files, report.file_errors) == (3, 1)

@@ -16,7 +16,7 @@ from nara.nr_org import NrOrg, finish_attempt, start_attempt
 
 START_WAIT_S = 1800
 CODE_WAIT_S = 300
-CRAWL_MAX_S = 1800
+CRAWL_MAX_S = 3600  # 첨부까지 받으면 계획서가 많은 기관은 30분을 넘을 수 있다
 
 CodeOutcome = Literal["sent", "not_member", "error"]
 
@@ -33,6 +33,8 @@ class CrawlReport:
     errors: int
     assist: bool  # 확장이 직접 클릭 모드로 바뀜 — 자동 실행으로는 진행할 수 없다
     finished: bool
+    files: int = 0  # 나라 앱으로 보낸 첨부파일
+    file_errors: int = 0
     problem: str | None = None  # 확장이 오류로 멈춘 이유 (예: 나라 앱 전송 실패)
 
 
@@ -60,14 +62,19 @@ class RoundSummary:
     sent: int = 0
     errors: int = 0
     stopped: bool = False
+    files: int = 0
+    file_errors: int = 0
 
 
 def format_summary(summary: RoundSummary, new_projects: int) -> str:
     head = "수집 중단" if summary.stopped else "수집 완료"
+    files = f"\n첨부파일 {summary.files}개 받음" if summary.files or summary.file_errors else ""
+    if summary.file_errors:
+        files += f", {summary.file_errors}개 실패(다음 수집 때 다시 받음)"
     return (
         f"{head}: 기관 {summary.attempted}곳 — 성공 {summary.success}, "
         f"가입 안 됨 {summary.not_member}, 실패 {summary.failed}, 건너뜀 {summary.skipped}\n"
-        f"나라 앱 전송 {summary.sent}건(새 사업 {new_projects}건), 오류 {summary.errors}건"
+        f"나라 앱 전송 {summary.sent}건(새 사업 {new_projects}건), 오류 {summary.errors}건{files}"
     )
 
 
@@ -200,6 +207,8 @@ def _one_org(conn, attempt, org, phone, messenger, site, now, stop, summary) -> 
     report = site.crawl(CRAWL_MAX_S, stop)
     summary.sent += report.sent
     summary.errors += report.errors
+    summary.files += report.files
+    summary.file_errors += report.file_errors
     if report.assist:
         finish_attempt(
             conn,

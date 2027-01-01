@@ -13,6 +13,7 @@ KIND_LABELS = {
     "drawing": "설치 도면",
     "equipment": "장비일람표",
     "geo_review": "지열이용검토서",
+    "other": "기타 서류",  # 지열 사업만. 검토서 이름이 다를 때를 대비해 받는다
 }
 MAX_FILE_BYTES = 200 * 1024 * 1024
 _CHUNK = 1024 * 1024
@@ -80,6 +81,14 @@ def save_nr_file(
         return cursor.lastrowid, "created"
     finally:
         temp.unlink(missing_ok=True)
+
+
+def known_keys(conn: sqlite3.Connection, keys: list[str]) -> list[str]:
+    """보낸 신청번호 가운데 받아 둔 설치계획서가 있는 것. 확장이 첨부를 받을 대상을 고를 때 쓴다."""
+    if not keys:
+        return []
+    marks = ", ".join("?" * len(keys))
+    return [r["key"] for r in conn.execute(f"SELECT key FROM nr_plan WHERE key IN ({marks})", keys)]
 
 
 def plan_files(conn: sqlite3.Connection, plan_ids: list[int]) -> dict[int, list[sqlite3.Row]]:

@@ -51,6 +51,8 @@ def parse_crawl_state(state: dict | None) -> CrawlReport:
         errors=int(stats.get("error", 0)),
         assist=bool(state.get("assist")),
         finished=completed,
+        files=int(stats.get("files", 0)),
+        file_errors=int(stats.get("fileErrors", 0)),
         problem=problem,
     )
 
@@ -183,7 +185,7 @@ class PlaywrightSite:
                 with contextlib.suppress(Exception):
                     page.locator(PANEL_STOP).click(timeout=3_000)
                 return report
-            if report.finished:
+            if report.finished or report.problem:
                 return report
         with contextlib.suppress(Exception):
             page.locator(PANEL_STOP).click(timeout=3_000)

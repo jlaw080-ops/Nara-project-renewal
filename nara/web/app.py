@@ -38,7 +38,7 @@ from nara.nr_apply import (
     new_projects_for_pending,
 )
 from nara.nr_file import KIND_LABELS as NR_FILE_LABELS
-from nara.nr_file import MAX_FILE_BYTES, NrFileError, plan_files, save_nr_file
+from nara.nr_file import MAX_FILE_BYTES, NrFileError, known_keys, plan_files, save_nr_file
 from nara.nr_match import candidates
 from nara.nr_plan import load_energy
 from nara.runlog import run_log
@@ -87,7 +87,7 @@ SESSION_LIFETIME = timedelta(days=14)
 NR_MAX_ROWS = 200
 MAX_BODY = 1024 * 1024
 # 확장 프로그램이 부르는 주소. 로그인·같은 출처 검사 대신 토큰으로 막는다.
-API_ENDPOINTS = {"nr_import", "nr_ping", "nr_file_import"}
+API_ENDPOINTS = {"nr_import", "nr_ping", "nr_file_import", "nr_known"}
 PUBLIC_ENDPOINTS = {"login", "static", *API_ENDPOINTS}
 PASSWORD_ENDPOINTS = {"change_password", "logout"}
 
@@ -702,6 +702,17 @@ def create_app(
                 raise
             return {"ok": False, "error": BUSY_MESSAGE}, 503
         return {"ok": True, "results": [asdict(r) for r in results]}
+
+    @app.post("/api/nr-plans/known")
+    def nr_known():
+        _check_token()
+        body = request.get_json(silent=True)
+        keys = body.get("keys") if isinstance(body, dict) else None
+        if not isinstance(keys, list) or not all(isinstance(k, str) for k in keys):
+            return {"ok": False, "error": "keys 배열이 없습니다"}, 400
+        if len(keys) > NR_MAX_ROWS:
+            return {"ok": False, "error": f"한 번에 {NR_MAX_ROWS}개까지 묻습니다"}, 413
+        return {"ok": True, "keys": known_keys(get_conn(), keys)}
 
     @app.post("/api/nr-plans/file")
     def nr_file_import():

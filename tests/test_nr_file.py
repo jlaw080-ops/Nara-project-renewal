@@ -111,7 +111,7 @@ def test_a_hostile_name_stays_inside_the_folder(client, path):
     ("args", "status"),
     [
         ({"key": "none"}, 404),
-        ({"kind": "other"}, 400),
+        ({"kind": "nope"}, 400),
         ({"data": b""}, 400),
         ({"token": "no"}, 401),
     ],
@@ -131,3 +131,13 @@ def test_an_oversized_file_is_refused_and_removed(client, path, monkeypatch):
 def test_downloading_needs_a_login(client):
     file_id = _send(client).get_json()["id"]
     assert client.get(f"/nr/file/{file_id}").status_code == 302
+
+
+def test_known_returns_only_plans_we_have(client):
+    auth = {"Authorization": f"Bearer {TOKEN}"}
+    url = "/api/nr-plans/known"
+    got = client.post(url, json={"keys": ["2026-001", "none"]}, headers=auth)
+    assert got.get_json() == {"ok": True, "keys": ["2026-001"]}
+    assert client.post(url, json={"keys": []}, headers=auth).get_json()["keys"] == []
+    assert client.post(url, json={"keys": [1]}, headers=auth).status_code == 400
+    assert client.post(url, json={"keys": []}).status_code == 401

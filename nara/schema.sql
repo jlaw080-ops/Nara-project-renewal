@@ -222,7 +222,7 @@ CREATE TABLE IF NOT EXISTS nr_plan (
 CREATE TABLE IF NOT EXISTS nr_plan_file (
   id          INTEGER PRIMARY KEY,
   plan_id     INTEGER NOT NULL REFERENCES nr_plan(id),
-  kind        TEXT NOT NULL,                     -- drawing|equipment|geo_review
+  kind        TEXT NOT NULL,                     -- drawing|equipment|geo_review|other
   filename    TEXT NOT NULL,
   path        TEXT NOT NULL,                     -- 첨부 폴더 기준 경로
   size        INTEGER NOT NULL,
