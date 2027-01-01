@@ -218,7 +218,7 @@ CREATE TABLE IF NOT EXISTS nr_plan (
   skipped       TEXT                               -- 웹 수정 때문에 반영하지 않은 칸, 쉼표로
 );
 
--- 설치계획서에 붙은 파일. 내용은 첨부 폴더의 nr/<plan_id>/ 아래에 둔다.
+-- 설치계획서에 붙은 파일. 내용은 첨부 폴더의 '설치계획서 첨부/기관/건물 (신청번호)/' 아래에 둔다.
 CREATE TABLE IF NOT EXISTS nr_plan_file (
   id          INTEGER PRIMARY KEY,
   plan_id     INTEGER NOT NULL REFERENCES nr_plan(id),

@@ -55,7 +55,7 @@ def _rows(path):
 
 
 def _stored(path):
-    return [p for p in (attachments_dir(path) / "nr").rglob("*") if p.is_file()]
+    return [p for p in (attachments_dir(path) / nr_file.FOLDER).rglob("*") if p.is_file()]
 
 
 def _log_in(client, path):
@@ -101,6 +101,43 @@ def test_a_lost_file_is_restored_when_sent_again(client, path):
     assert len(_rows(path)) == len(_stored(path)) == 1
 
 
+def test_folders_and_names_are_readable(client, path):
+    _send(client)
+    assert _rows(path)[0][2] == "설치계획서 첨부/기관/건물 (2026-001)/설치 도면 - 지열 도면.pdf"
+
+
+def test_same_name_with_other_content_is_kept_beside(client, path):
+    _send(client)
+    _send(client, b"%PDF-1.7 second")
+    assert len({r[2] for r in _rows(path)}) == len(_stored(path)) == 2
+
+
+def test_a_renamed_building_keeps_its_folder(client, path):
+    _send(client)
+    conn = sqlite3.connect(path)
+    conn.execute("UPDATE nr_plan SET building_name = '새 건물'")
+    conn.commit()
+    conn.close()
+    _send(client, kind="equipment")
+    assert len({p.parent for p in _stored(path)}) == 1
+
+
+def test_awkward_plan_names_make_a_safe_folder(client, path):
+    conn = sqlite3.connect(path)
+    conn.execute("UPDATE nr_plan SET org_name = '../..', building_name = ?", ("가/나" * 90,))
+    conn.commit()
+    conn.close()
+    assert _send(client, name="도" * 200 + ".pdf").status_code == 200
+    (stored,) = _stored(path)
+    assert stored.suffix == ".pdf"
+    assert len(stored.relative_to(attachments_dir(path)).parts) == 4
+
+
+def test_no_partial_file_is_left(client, path):
+    _send(client)
+    assert list(attachments_dir(path).glob(".part-*")) == []
+
+
 def test_a_hostile_name_stays_inside_the_folder(client, path):
     assert _send(client, name="../../../etc/x.pdf").status_code == 200
     assert _rows(path)[0][1] == "x.pdf"
@@ -119,7 +156,7 @@ def test_a_hostile_name_stays_inside_the_folder(client, path):
 def test_bad_requests_leave_nothing_behind(client, path, args, status):
     assert _send(client, **args).status_code == status
     assert _rows(path) == []
-    assert not (attachments_dir(path) / "nr").exists() or _stored(path) == []
+    assert not (attachments_dir(path) / nr_file.FOLDER).exists() or _stored(path) == []
 
 
 def test_an_oversized_file_is_refused_and_removed(client, path, monkeypatch):
