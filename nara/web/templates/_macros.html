@@ -12,3 +12,6 @@
 {%- set kind = {'pending': 'none', 'auto': 'unknown', 'human': 'done', 'new': 'before', 'ignored': 'fail'}.get(state, 'none') -%}
 <span class="badge badge--{{ kind }}">{{ label }}</span>
 {%- endmacro %}
+{% macro nr_file_list(files) %}
+{% if files %}<div class="files">{% for f in files %}<a class="file" href="{{ url_for('nr_file', file_id=f.id) }}" title="{{ f.filename }} · {{ f.received_at[:10] }}"><span class="file__ext">{{ nr_file_labels[f.kind] }}</span>{{ f.filename }}</a>{% endfor %}</div>{% else %}<span class="muted">받은 첨부파일이 없습니다</span>{% endif %}
+{% endmacro %}

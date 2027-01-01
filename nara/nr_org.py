@@ -77,7 +77,10 @@ def find_orgs(conn: sqlite3.Connection, query: str) -> list[NrOrg]:
     needle = re.sub(r"\s+", "", query)
     if not needle:
         return []
-    return [o for o in list_orgs(conn) if o.enabled and needle in re.sub(r"\s+", "", o.name)]
+    named = [(re.sub(r"\s+", "", o.name), o) for o in list_orgs(conn) if o.enabled]
+    # '서울특별시'는 구청 이름에도 들어 있다 — 똑같은 이름이 있으면 그곳만 고른다
+    exact = [o for name, o in named if name == needle]
+    return exact or [o for name, o in named if needle in name]
 
 
 def pick_due(conn: sqlite3.Connection, now: datetime, limit: int) -> list[NrOrg]:

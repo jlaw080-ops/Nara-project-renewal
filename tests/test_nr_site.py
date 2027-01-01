@@ -1,5 +1,5 @@
 from nara.nr_round import CrawlReport
-from nara.nr_site import classify_request_outcome, parse_crawl_state
+from nara.nr_site import classify_request_outcome, drop_cached_worker, parse_crawl_state
 
 
 def test_classify_sent():
@@ -67,3 +67,19 @@ def test_parse_crawl_state_stopped_on_failure_reports_problem():
     report = parse_crawl_state(state)
     assert report.finished is False
     assert report.problem == "나라 앱 전송 실패: Failed to fetch"
+
+
+def test_parse_crawl_state_counts_attachments():
+    report = parse_crawl_state({"running": True, "stats": {"files": 3, "fileErrors": 1}})
+    assert (report.files, report.file_errors) == (3, 1)
+
+
+def test_cached_worker_is_dropped_and_extension_storage_kept(tmp_path):
+    worker = tmp_path / "Default" / "Service Worker" / "ScriptCache"
+    storage = tmp_path / "Default" / "Local Extension Settings"
+    worker.mkdir(parents=True)
+    storage.mkdir()
+    (worker / "old").write_text("1.6.0")
+    drop_cached_worker(tmp_path)
+    assert not worker.parent.exists() and storage.exists()
+    drop_cached_worker(tmp_path)  # 처음 켜는 프로필처럼 없어도 된다

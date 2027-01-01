@@ -37,6 +37,8 @@ from nara.nr_apply import (
     link_plan,
     new_projects_for_pending,
 )
+from nara.nr_file import KIND_LABELS as NR_FILE_LABELS
+from nara.nr_file import MAX_FILE_BYTES, NrFileError, known_keys, plan_files, save_nr_file
 from nara.nr_match import candidates
 from nara.nr_plan import load_energy
 from nara.org_kind import KIND_LABELS
@@ -86,7 +88,7 @@ SESSION_LIFETIME = timedelta(days=14)
 NR_MAX_ROWS = 200
 MAX_BODY = 1024 * 1024
 # 확장 프로그램이 부르는 주소. 로그인·같은 출처 검사 대신 토큰으로 막는다.
-API_ENDPOINTS = {"nr_import", "nr_ping"}
+API_ENDPOINTS = {"nr_import", "nr_ping", "nr_file_import", "nr_known"}
 PUBLIC_ENDPOINTS = {"login", "static", *API_ENDPOINTS}
 PASSWORD_ENDPOINTS = {"change_password", "logout"}
 
@@ -175,6 +177,15 @@ def _flash_hidden(count: int | None, hide: bool) -> None:
         flash(f"{count}건을 숨겼습니다" if count else "숨길 사업이 없습니다")
     else:
         flash(f"{count}건의 숨김을 풀었습니다" if count else "숨김을 풀 사업이 없습니다")
+
+
+def _send_stored(row: sqlite3.Row):
+    """첨부 폴더의 파일을 내려보낸다. DB에 적힌 경로를 믿지 않는다 — 폴더 밖이면 404."""
+    root = Path(current_app.config["ATTACH_DIR"]).resolve()
+    target = (root / row["path"]).resolve()
+    if not target.is_relative_to(root) or not target.is_file():
+        abort(404)
+    return send_file(target, as_attachment=True, download_name=row["filename"])
 
 
 def _check_token() -> None:
@@ -320,6 +331,8 @@ def create_app(
     app.add_template_filter(_dash, "dash")
     app.add_template_filter(_won, "won")
     app.add_template_global(load_energy, "load_energy")
+    app.add_template_global(NR_FILE_LABELS, "nr_file_labels")
+    app.add_template_global(lambda plan_id: plan_files(get_conn(), [plan_id])[plan_id], "nr_files")
     # DNS 리바인딩으로 외부 페이지가 이 화면을 읽지 못하게 한다.
     # 사내망 공유(lan_hosts)는 http라 host와 달리 Secure 쿠키·프록시 설정을 켜지 않는다.
     app.config["TRUSTED_HOSTS"] = [
@@ -602,12 +615,7 @@ def create_app(
         )
         if row is None or not row["path"]:
             abort(404)
-        root = Path(current_app.config["ATTACH_DIR"]).resolve()
-        target = (root / row["path"]).resolve()
-        # DB에 적힌 경로를 믿지 않는다. 첨부 폴더 밖이면 없는 것으로 친다.
-        if not target.is_relative_to(root) or not target.is_file():
-            abort(404)
-        return send_file(target, as_attachment=True, download_name=row["filename"])
+        return _send_stored(row)
 
     @app.post("/project/<int:project_id>/edit/<section>")
     def save(project_id: int, section: str):
@@ -697,6 +705,58 @@ def create_app(
                 raise
             return {"ok": False, "error": BUSY_MESSAGE}, 503
         return {"ok": True, "results": [asdict(r) for r in results]}
+
+    @app.post("/api/nr-plans/known")
+    def nr_known():
+        _check_token()
+        body = request.get_json(silent=True)
+        keys = body.get("keys") if isinstance(body, dict) else None
+        if not isinstance(keys, list) or not all(isinstance(k, str) for k in keys):
+            return {"ok": False, "error": "keys 배열이 없습니다"}, 400
+        if len(keys) > NR_MAX_ROWS:
+            return {"ok": False, "error": f"한 번에 {NR_MAX_ROWS}개까지 묻습니다"}, 413
+        return {"ok": True, "keys": known_keys(get_conn(), keys)}
+
+    @app.post("/api/nr-plans/file")
+    def nr_file_import():
+        """설치계획서 파일 하나. 본문이 파일 내용이고 key·kind·name은 주소에 붙는다."""
+        _check_token()
+        request.max_content_length = MAX_FILE_BYTES
+        if (request.content_length or 0) > MAX_FILE_BYTES:
+            return {"ok": False, "error": "파일이 너무 큽니다"}, 413
+        args = request.args
+        now = datetime.now().isoformat(timespec="seconds")
+        try:
+            with closing(_rw_conn()) as conn:
+                file_id, saved = save_nr_file(
+                    conn,
+                    current_app.config["ATTACH_DIR"],
+                    args.get("key", ""),
+                    args.get("kind", ""),
+                    args.get("name", ""),
+                    request.stream,
+                    now,
+                )
+        except LookupError:
+            return {"ok": False, "error": "받은 적 없는 설치계획서입니다"}, 404
+        except NrFileError as exc:
+            return {"ok": False, "error": str(exc)}, 400
+        except sqlite3.OperationalError as exc:
+            if "locked" not in str(exc):
+                raise
+            return {"ok": False, "error": BUSY_MESSAGE}, 503
+        return {"ok": True, "id": file_id, "saved": saved}
+
+    @app.get("/nr/file/<int:file_id>")
+    def nr_file(file_id: int):
+        row = (
+            get_conn()
+            .execute("SELECT filename, path FROM nr_plan_file WHERE id = ?", (file_id,))
+            .fetchone()
+        )
+        if row is None:
+            abort(404)
+        return _send_stored(row)
 
     @app.get("/nr")
     def nr_list():

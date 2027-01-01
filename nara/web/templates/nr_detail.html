@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import nr_badge %}
+{% from "_macros.html" import nr_badge, nr_file_list %}
 {% block title %}{{ plan.building_name }}{% endblock %}
 {% block body %}
 <a class="crumb" href="{{ url_for('nr_list', state=plan.match_state) }}">← 설치계획 목록</a>
@@ -71,6 +71,10 @@
   {% endfor %}
   </tbody>
   </table></div>
+</section>
+<section class="panel panel--flush" aria-label="첨부파일">
+  <div class="section-head"><h2>첨부파일</h2></div>
+  <div class="section-body">{{ nr_file_list(nr_files(plan.id)) }}</div>
 </section>
 </aside>
 </div>

@@ -249,3 +249,9 @@ def test_crawl_problem_records_error_with_reason_and_ends_round(conn, orgs):
     assert (row["result"], row["message"]) == ("error", "나라 앱 전송 실패")
     assert site.requested == ["1000000001"] and summary.stopped is True
     assert any("나라 앱 전송 실패" in t for t in messenger.sent)
+
+
+def test_format_summary_reports_attachments_only_when_there_are_any():
+    assert "첨부" not in format_summary(RoundSummary(attempted=1), 0)
+    text = format_summary(RoundSummary(attempted=1, files=3, file_errors=1), 0)
+    assert "첨부파일 3개" in text and "1개 실패" in text

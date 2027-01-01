@@ -1,13 +1,16 @@
 """신재생에너지센터 사이트 조작 — 로그인 응답 판별과 확장 상태 읽기, Playwright 어댑터."""
 
 import contextlib
+import dataclasses
 import logging
 import re
+import shutil
 import threading
 import time
 from pathlib import Path
 from typing import Literal
 
+from nara.nr_review import save_reviews
 from nara.nr_round import CrawlReport
 
 log = logging.getLogger("nara.nr_site")
@@ -51,6 +54,8 @@ def parse_crawl_state(state: dict | None) -> CrawlReport:
         errors=int(stats.get("error", 0)),
         assist=bool(state.get("assist")),
         finished=completed,
+        files=int(stats.get("files", 0)),
+        file_errors=int(stats.get("fileErrors", 0)),
         problem=problem,
     )
 
@@ -62,6 +67,18 @@ LOGIN_WAIT_MS = 10_000
 POLL_MS = 5_000
 PANEL_START = "#nrcrawl-panel [data-act=start]"
 PANEL_STOP = "#nrcrawl-panel [data-act=stop]"
+
+
+def drop_cached_worker(profile_dir: Path) -> None:
+    """프로필에 남은 확장 백그라운드 코드를 지워, 켤 때마다 폴더의 것을 읽게 한다.
+
+    크로미움은 확장 파일(과 버전)이 바뀌어도 한 번 등록한 서비스 워커를 계속 쓴다.
+    2027-01-01에 1.7.0을 놓고도 1.6.0 백그라운드가 돌아 첨부를 하나도 받지 못했다.
+    수집 기록과 설정(chrome.storage)은 다른 폴더에 있어 그대로 남는다.
+    """
+    cache = Path(profile_dir) / "Default" / "Service Worker"
+    if cache.exists():
+        shutil.rmtree(cache)
 
 
 class PlaywrightSite:
@@ -83,6 +100,7 @@ class PlaywrightSite:
 
         self._pw = sync_playwright().start()
         try:
+            drop_cached_worker(self._profile_dir)
             ext = str(self._extension_dir.resolve())
             self._ctx = self._pw.chromium.launch_persistent_context(
                 str(self._profile_dir.resolve()),
@@ -184,10 +202,36 @@ class PlaywrightSite:
                     page.locator(PANEL_STOP).click(timeout=3_000)
                 return report
             if report.finished:
+                return self._with_reviews(report, stop)
+            if report.problem:
                 return report
         with contextlib.suppress(Exception):
             page.locator(PANEL_STOP).click(timeout=3_000)
         return report
+
+    def _with_reviews(self, report: CrawlReport, stop: threading.Event) -> CrawlReport:
+        """확장이 남긴 지열이용검토서 번호를 PDF로 저장하고 결과를 합친다."""
+        reviews = (self._crawl_state() or {}).get("reviews") or []
+        if not reviews:
+            return report
+        # 새 창의 확인 창을 자동으로 수락하는 처리를 잠시 뗀다 — 검토서는 수정 모드로 열린다
+        self._ctx.remove_listener("page", self._on_page)
+        try:
+            saved, failed = save_reviews(
+                self._ctx,
+                self._page,
+                self._sw,
+                reviews,
+                self._nara_url,
+                self._nara_token,
+                stop,
+                self._profile_dir.parent / "nr-look-geo",
+            )
+        finally:
+            self._ctx.on("page", self._on_page)
+        return dataclasses.replace(
+            report, files=report.files + saved, file_errors=report.file_errors + failed
+        )
 
     def logout(self) -> None:
         """로그아웃을 누르고 쿠키를 지운다 — 다음 기관에 세션이 남지 않게."""

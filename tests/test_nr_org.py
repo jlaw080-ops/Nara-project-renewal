@@ -123,3 +123,10 @@ def test_close_orphan_attempts_marks_error_interrupted(conn):
     assert (row["result"], row["message"]) == ("error", "중단됨")
     assert row["finished_at"] is not None
     assert close_orphan_attempts(conn, NOW) == 0
+
+
+def test_find_orgs_prefers_the_exact_name(conn):
+    add_org(conn, "서울특별시", "1000000001")
+    add_org(conn, "서울특별시 강남구", "1000000002")
+    assert [o.name for o in find_orgs(conn, "서울 특별시")] == ["서울특별시"]
+    assert len(find_orgs(conn, "서울특별")) == 2
