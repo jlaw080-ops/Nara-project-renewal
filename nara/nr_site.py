@@ -1,6 +1,7 @@
 """신재생에너지센터 사이트 조작 — 로그인 응답 판별과 확장 상태 읽기, Playwright 어댑터."""
 
 import contextlib
+import dataclasses
 import logging
 import re
 import shutil
@@ -9,6 +10,7 @@ import time
 from pathlib import Path
 from typing import Literal
 
+from nara.nr_review import save_reviews
 from nara.nr_round import CrawlReport
 
 log = logging.getLogger("nara.nr_site")
@@ -199,11 +201,37 @@ class PlaywrightSite:
                 with contextlib.suppress(Exception):
                     page.locator(PANEL_STOP).click(timeout=3_000)
                 return report
-            if report.finished or report.problem:
+            if report.finished:
+                return self._with_reviews(report, stop)
+            if report.problem:
                 return report
         with contextlib.suppress(Exception):
             page.locator(PANEL_STOP).click(timeout=3_000)
         return report
+
+    def _with_reviews(self, report: CrawlReport, stop: threading.Event) -> CrawlReport:
+        """확장이 남긴 지열이용검토서 번호를 PDF로 저장하고 결과를 합친다."""
+        reviews = (self._crawl_state() or {}).get("reviews") or []
+        if not reviews:
+            return report
+        # 새 창의 확인 창을 자동으로 수락하는 처리를 잠시 뗀다 — 검토서는 수정 모드로 열린다
+        self._ctx.remove_listener("page", self._on_page)
+        try:
+            saved, failed = save_reviews(
+                self._ctx,
+                self._page,
+                self._sw,
+                reviews,
+                self._nara_url,
+                self._nara_token,
+                stop,
+                self._profile_dir.parent / "nr-look-geo",
+            )
+        finally:
+            self._ctx.on("page", self._on_page)
+        return dataclasses.replace(
+            report, files=report.files + saved, file_errors=report.file_errors + failed
+        )
 
     def logout(self) -> None:
         """로그아웃을 누르고 쿠키를 지운다 — 다음 기관에 세션이 남지 않게."""
